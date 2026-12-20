@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Montréal, 1:1</title>
+<meta name="claude:search" content="A 3D open-world map of Montréal at real scale: downtown skyline, Old Port Ferris wheel, Mount Royal, the St. Lawrence River, Jacques Cartier Bridge, Olympic Stadium, Biosphere and La Ronde. Walk, run and jump on phones and computers.">
+<style>*{box-sizing:border-box;margin:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;overflow:hidden;background:#a9c9e6;font:600 15px system-ui,sans-serif;color:#fff}
+canvas{position:fixed;inset:0;touch-action:none}
+button{font:inherit;color:#fff;background:#14263cd9;border:2px solid #ffffff55;border-radius:14px;padding:10px 14px;touch-action:none;cursor:pointer}
+button.on{background:#ffc94a;color:#1c2b1f;border-color:#fff}
+.ui{position:fixed;z-index:2}
+#top{top:calc(env(safe-area-inset-top,0px) + 10px);left:calc(env(safe-area-inset-left,0px) + 10px);right:calc(env(safe-area-inset-right,0px) + 10px);display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
+#top>*{pointer-events:auto}
+#score{background:#14263cd9;border-radius:14px;padding:8px 12px;font-size:13px;line-height:1.35;max-width:min(300px,60vw)}
+#mini{position:fixed;z-index:2;left:calc(env(safe-area-inset-left,0px) + 10px);top:calc(env(safe-area-inset-top,0px) + 92px);width:150px;height:150px;border:2px solid #fff8;border-radius:12px;background:#2f69aa}
+#stick{left:calc(env(safe-area-inset-left,0px) + 22px);bottom:calc(env(safe-area-inset-bottom,0px) + 24px);width:130px;height:130px;border-radius:50%;background:#ffffff30;border:2px solid #ffffff77;touch-action:none}
+#knob{position:absolute;left:38px;top:38px;width:50px;height:50px;border-radius:50%;background:#fff;opacity:.85;pointer-events:none}
+#acts{right:calc(env(safe-area-inset-right,0px) + 20px);bottom:calc(env(safe-area-inset-bottom,0px) + 24px);display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+#jump{width:92px;height:92px;border-radius:50%}
+#menu{top:calc(env(safe-area-inset-top,0px) + 62px);right:calc(env(safe-area-inset-right,0px) + 10px);width:270px;max-height:calc(100% - 120px);overflow:auto;background:#14263cf2;border-radius:18px;padding:12px;display:none;gap:7px;flex-direction:column;z-index:3}
+#menu button{text-align:left;flex-shrink:0}#menu h3{margin-top:8px;color:#ffc94a}
+#start{inset:0;background:#10253ae8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;text-align:center;z-index:5;overflow:auto}
+h1{font:900 clamp(34px,9vw,62px) Georgia,serif;color:#fff}
+.sw{display:flex;gap:12px}.sw button{width:46px;height:46px;border-radius:50%}.sw button.on{outline:4px solid #ffc94a}
+#play{background:#ffc94a;color:#1c2b1f;font-size:22px;padding:14px 48px}</style></head><body>
+<div class="ui" id="top"><div id="score">Loading…</div><button id="open">Menu</button></div>
+<canvas id="mini" width="150" height="150"></canvas>
+<div class="ui" id="stick"><div id="knob"></div></div>
+<div class="ui" id="acts"><button id="down" hidden>Down</button><button id="plat" hidden>Place platform</button><button id="jump">Jump</button></div>
+<div class="ui" id="menu"></div>
+<div class="ui" id="start"><h1>Montréal</h1><p>A walkable, real-scale map of the city: about 13.6 × 14.3 km.<br>Approximate shorelines and landmark positions; the street fill is procedural.</p><div class="sw" id="sw"></div><button id="play">Start in downtown</button>
+<p><small>Touch: left stick moves, drag to look, tap the mini-map to zoom it.<br>Keyboard: WASD, Space, Shift (down in fly), M menu, R respawn. Mods: F fly · N noclip · K fast · J hyper · H high jump · G low gravity · B/P platforms.</small></p></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ===== Montréal geography core (shared by the game and the offline checks) =====
+const LAT0=45.5019,LON0=-73.5693,KX=77985,KZ=111200;
+const ll=(la,lo)=>[(lo-LON0)*KX,(LAT0-la)*KZ];
+const unll=(x,z)=>[LAT0-z/KZ,LON0+x/KX];
+const GT=34*Math.PI/180,PHI=Math.PI/2-GT,CP=Math.cos(PHI),SP=Math.sin(PHI); // Montréal street grid is rotated ~34 deg from true north
+const BX0=-6700,BX1=6950,BZ0=-8120,BZ1=6150,CS=50,NX=Math.floor((BX1-BX0)/CS)+1,NZ=Math.floor((BZ1-BZ0)/CS)+1;
+const pts=a=>a.map(p=>ll(p[0],p[1]));
+// St. Lawrence shorelines (approximate), island of Montréal side and south-shore side
+const NSH=pts([[45.4400,-73.6000],[45.4500,-73.5870],[45.4580,-73.5760],[45.4650,-73.5690],[45.4750,-73.5600],[45.4860,-73.5540],[45.4905,-73.5495],[45.4962,-73.5445],[45.5045,-73.5470],[45.5075,-73.5465],[45.5100,-73.5440],[45.5190,-73.5432],[45.5260,-73.5380],[45.5350,-73.5290],[45.5450,-73.5160],[45.5550,-73.5040],[45.5750,-73.4880]]);
+const SSH=pts([[45.4400,-73.4950],[45.4470,-73.4980],[45.4600,-73.5000],[45.4700,-73.5050],[45.4800,-73.5090],[45.4900,-73.5100],[45.5000,-73.5100],[45.5100,-73.5130],[45.5215,-73.5190],[45.5300,-73.5160],[45.5400,-73.5070],[45.5500,-73.4980],[45.5600,-73.4890],[45.5750,-73.4760]]);
+const RIVER=NSH.concat(SSH.slice().reverse());
+// islands: [lat,lon,semi-length,semi-width,bearing of long axis]
+const ISL=[[45.5135,-73.5315,1500,680,12,'Île Sainte-Hélène'],[45.5065,-73.5225,1150,430,75,'Île Notre-Dame'],[45.5003,-73.5455,650,190,125,'Cité du Havre'],[45.4600,-73.5560,1500,560,48,'Île des Sœurs']].map(i=>{const c=ll(i[0],i[1]);return{x:c[0],z:c[1],a:i[2],b:i[3],br:i[4]*Math.PI/180,n:i[5]}});
+const CANAL=pts([[45.4993,-73.5525],[45.4930,-73.5640],[45.4850,-73.5780],[45.4760,-73.5950],[45.4660,-73.6140],[45.4580,-73.6340],[45.4480,-73.6560]]);
+const PONDS=pts([[45.5050,-73.5897],[45.5262,-73.5686]]).map((c,i)=>({x:c[0],z:c[1],r:[75,60][i]}));
+const PARKS=[[45.5065,-73.5900,850],[45.5185,-73.6120,520],[45.4920,-73.6069,380],[45.5130,-73.6040,520],[45.5262,-73.5686,300],[45.5594,-73.5624,520],[45.5575,-73.5700,420],[45.5345,-73.6265,320],[45.5155,-73.5838,200],[45.5000,-73.5990,300]].map(p=>{const c=ll(p[0],p[1]);return{x:c[0],z:c[1],r:p[2]}});
+const BUMPS=[[45.50639,-73.58889,190,430],[45.5185,-73.6125,142,380],[45.49195,-73.60694,112,380],[45.5050,-73.5990,95,650],[45.4935,-73.6160,85,450]].map(b=>{const c=ll(b[0],b[1]);return{x:c[0],z:c[1],A:b[2],s:b[3]}});
+function inPoly(x,z,P){let c=false;for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i],b=P[j];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])c=!c}return c}
+function inIsl(x,z,k){for(const i of ISL){const dx=x-i.x,dz=z-i.z,al=dx*Math.sin(i.br)-dz*Math.cos(i.br),pe=dx*Math.cos(i.br)+dz*Math.sin(i.br);if((al/i.a)**2+(pe/i.b)**2<1)return i}return null}
+function dSeg(x,z,a,b){const vx=b[0]-a[0],vz=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*vx+(z-a[1])*vz)/(vx*vx+vz*vz)));return Math.hypot(x-a[0]-t*vx,z-a[1]-t*vz)}
+function dLine(x,z,L){let m=1e9;for(let i=0;i<L.length-1;i++)m=Math.min(m,dSeg(x,z,L[i],L[i+1]));return m}
+const isWaterXZ=(x,z)=>(inPoly(x,z,RIVER)&&!inIsl(x,z))||dLine(x,z,CANAL)<34||PONDS.some(p=>Math.hypot(x-p.x,z-p.z)<p.r);
+const isParkXZ=(x,z)=>PARKS.some(p=>Math.hypot(x-p.x,z-p.z)<p.r)||!!inIsl(x,z);
+const HF=new Float32Array(NX*NZ),WM=new Uint8Array(NX*NZ);
+(function buildHeights(){
+ for(let j=0;j<NZ;j++)for(let i=0;i<NX;i++)WM[j*NX+i]=isWaterXZ(BX0+i*CS,BZ0+j*CS)?1:0;
+ const D=new Float32Array(NX*NZ);for(let k=0;k<D.length;k++)D[k]=WM[k]?0:1e5;
+ for(let j=0;j<NZ;j++)for(let i=0;i<NX;i++){const k=j*NX+i;if(i>0)D[k]=Math.min(D[k],D[k-1]+CS);if(j>0)D[k]=Math.min(D[k],D[k-NX]+CS);if(i>0&&j>0)D[k]=Math.min(D[k],D[k-NX-1]+CS*1.41);if(i<NX-1&&j>0)D[k]=Math.min(D[k],D[k-NX+1]+CS*1.41)}
+ for(let j=NZ-1;j>=0;j--)for(let i=NX-1;i>=0;i--){const k=j*NX+i;if(i<NX-1)D[k]=Math.min(D[k],D[k+1]+CS);if(j<NZ-1)D[k]=Math.min(D[k],D[k+NX]+CS);if(i<NX-1&&j<NZ-1)D[k]=Math.min(D[k],D[k+NX+1]+CS*1.41);if(i>0&&j<NZ-1)D[k]=Math.min(D[k],D[k+NX-1]+CS*1.41)}
+ const R=new Float32Array(NX*NZ);
+ for(let j=0;j<NZ;j++)for(let i=0;i<NX;i++){const k=j*NX+i,x=BX0+i*CS,z=BZ0+j*CS;if(WM[k]){R[k]=-1;continue}
+  let h=1.2+62*Math.pow(1-Math.exp(-Math.min(D[k],6000)/1500),1.6);for(const b of BUMPS)h+=b.A*Math.exp(-((x-b.x)**2+(z-b.z)**2)/(2*b.s*b.s));R[k]=h}
+ for(let p=0;p<2;p++){const T=R.slice();for(let j=1;j<NZ-1;j++)for(let i=1;i<NX-1;i++){const k=j*NX+i;let s=0;for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)s+=T[k+a*NX+b];R[k]=WM[k]&&D[k]===0&&T[k]<-.5?Math.min(T[k],s/9):s/9}}
+ HF.set(R)})();
+function gy(x,z){const fx=(x-BX0)/CS,fz=(z-BZ0)/CS;let i=Math.floor(fx),j=Math.floor(fz);if(i<0||j<0||i>=NX-1||j>=NZ-1)return 0;const tx=fx-i,tz=fz-j,k=j*NX+i;return Math.max(-1,(HF[k]*(1-tx)+HF[k+1]*tx)*(1-tz)+(HF[k+NX]*(1-tx)+HF[k+NX+1]*tx)*tz)}
+const wetXZ=(x,z)=>gy(x,z)<-.2;
+
+// ===== renderer =====
+const $=id=>document.getElementById(id);
+if(!window.THREE){$('start').textContent='The game could not load. Check your internet and refresh.'}
+const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,1.6));document.body.prepend(R.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0xa9c9e6);scene.fog=new THREE.Fog(0xb7d0e6,2600,10000);
+const cam=new THREE.PerspectiveCamera(65,1,.4,14000);
+function size(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}addEventListener('resize',size);size();
+const hemi=new THREE.HemisphereLight(0xfff6e0,0x6a7a6a,.95);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,.55);sun.position.set(900,1400,500);scene.add(sun);
+const ML=new THREE.MeshLambertMaterial({vertexColors:true}),MB=new THREE.MeshBasicMaterial({vertexColors:true});
+const rnd=(()=>{let s=12345;return()=>(s=s*16807%2147483647)/2147483647})();
+const hs=(i,j,k)=>{const v=Math.sin(i*127.1+j*311.7+k*74.7)*43758.5453;return v-Math.floor(v)};
+// ===== batched boxes (merged per chunk, vertex colours, oriented) =====
+const UB=new THREE.BoxGeometry(1,1,1),UP=UB.attributes.position.array,UN=UB.attributes.normal.array,UI=UB.index.array;
+class Batch{constructor(){this.m=[];this.g=[];this.s=[]}
+ add(x,y,z,w,h,d,c,rot=0,solid=true,glow=false){(glow?this.g:this.m).push([x,y+h/2,z,w,h,d,c,rot]);if(solid)this.s.push({x,z,hw:w/2,hd:d/2,cs:Math.cos(rot),sn:Math.sin(rot),y0:y,y1:y+h})}
+ mk(list,mt){if(!list.length)return null;const n=list.length,P_=new Float32Array(n*72),N=new Float32Array(n*72),C=new Float32Array(n*72),I=new Uint32Array(n*36),col=new THREE.Color();
+  list.forEach((b,i)=>{const x=b[0],y=b[1],z=b[2],w=b[3],h=b[4],d=b[5],r=b[7],cs=Math.cos(r),sn=Math.sin(r);col.set(b[6]);
+   for(let v=0;v<24;v++){const lx=UP[v*3]*w,ly=UP[v*3+1]*h,lz=UP[v*3+2]*d,o=i*72+v*3;P_[o]=x+lx*cs+lz*sn;P_[o+1]=y+ly;P_[o+2]=z-lx*sn+lz*cs;const nx=UN[v*3],nz=UN[v*3+2];N[o]=nx*cs+nz*sn;N[o+1]=UN[v*3+1];N[o+2]=-nx*sn+nz*cs;C[o]=col.r;C[o+1]=col.g;C[o+2]=col.b}
+   for(let k=0;k<36;k++)I[i*36+k]=UI[k]+i*24});
+  const G=new THREE.BufferGeometry();G.setAttribute('position',new THREE.BufferAttribute(P_,3));G.setAttribute('normal',new THREE.BufferAttribute(N,3));G.setAttribute('color',new THREE.BufferAttribute(C,3));G.setIndex(new THREE.BufferAttribute(I,1));return new THREE.Mesh(G,mt)}
+ build(){return [this.mk(this.m,ML),this.mk(this.g,MB)].filter(Boolean).map(m=>{scene.add(m);return m})}}
+// ===== terrain mesh =====
+function parkTint(x,z,h){if(isParkXZ(x,z))return h>70?[.16,.34,.17]:[.27,.47,.24];return null}
+(function(){const n=NX*NZ,P_=new Float32Array(n*3),C=new Float32Array(n*3);
+ for(let j=0;j<NZ;j++)for(let i=0;i<NX;i++){const k=j*NX+i,x=BX0+i*CS,z=BZ0+j*CS,h=HF[k];P_[k*3]=x;P_[k*3+1]=h;P_[k*3+2]=z;let c;
+  if(WM[k])c=[.17,.41,.67];else{c=parkTint(x,z,h)||(h>120?[.20,.36,.2]:[.47,.47,.45]);const t=((i*7+j*13)%5)*.006;c=[c[0]+t,c[1]+t,c[2]+t]}C.set(c,k*3)}
+ const I=new Uint32Array((NX-1)*(NZ-1)*6);let q=0;for(let j=0;j<NZ-1;j++)for(let i=0;i<NX-1;i++){const a=j*NX+i,b=a+1,c=a+NX,d=c+1;I[q++]=a;I[q++]=c;I[q++]=b;I[q++]=b;I[q++]=c;I[q++]=d}
+ const G=new THREE.BufferGeometry();G.setAttribute('position',new THREE.BufferAttribute(P_,3));G.setAttribute('color',new THREE.BufferAttribute(C,3));G.setIndex(new THREE.BufferAttribute(I,1));G.computeVertexNormals();scene.add(new THREE.Mesh(G,ML))})();
+// ===== landmarks (real coordinates) =====
+const STATIC=[],EXC=[],LM=new Batch();
+const gnd=(la,lo)=>{const p=ll(la,lo);return[p[0],p[1],gy(p[0],p[1])]};
+function ex(la,lo,r){const p=ll(la,lo);EXC.push({x:p[0],z:p[1],r})}
+function bo(x,z,w,d,h,c,rot=PHI,o={}){const g=o.y!==undefined?o.y:gy(x,z);LM.add(x,g-(o.dig??4),z,w,h+(o.dig??4),d,c,rot,o.solid!==false,o.glow);return g}
+const gridXZ=(x,z,ou,ov)=>[x+ou*CP+ov*SP,z-ou*SP+ov*CP];
+function mesh(g,c,x,y,z){const m=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:c}));m.position.set(x,y,z);scene.add(m);return m}
+function lmBox(la,lo,w,d,h,c,rot,o){const p=ll(la,lo);return bo(p[0],p[1],w,d,h,c,rot,o)}
+function pyramid(x,y,z,r,h,c,ry=PHI+Math.PI/4){const m=mesh(new THREE.ConeGeometry(r,h,4),c,x,y+h/2,z);m.rotation.y=ry;return m}
+// downtown towers [name,lat,lon,w,d,h,colour]
+const TOWERS=[['1000 de La Gauchetière',45.4983,-73.5655,54,54,205,0xaebbc6],['1250 René-Lévesque',45.4987,-73.5730,48,40,199,0x8d9aa4],['Tour de la Bourse',45.5016,-73.5614,52,34,190,0x6f8190],['Complexe Desjardins',45.5085,-73.5648,60,40,95,0x9a8f86],['Desjardins II',45.5075,-73.5636,50,30,62,0x8f857d],['Radio-Canada',45.5165,-73.5480,30,30,125,0x8a8f93],['Hôtel Reine Elizabeth',45.5003,-73.5662,62,48,80,0xb3a58f],['Tour Hydro-Québec',45.5062,-73.5662,40,40,100,0x7d8c96],['Place Montréal Trust',45.5015,-73.5707,45,40,60,0x929da6]];
+TOWERS.forEach(t=>{const p=ll(t[1],t[2]);const g=bo(p[0],p[1],t[3],t[4],t[5],t[6]);ex(t[1],t[2],Math.max(t[3],t[4])*.9);if(t[5]>180)pyramid(p[0],g+t[5],p[1],t[3]*.62,26,0xb9c6cf);else if(t[5]>90)bo(p[0],p[1],t[3]*.5,t[4]*.5,10,0x6a747c,PHI,{y:g+t[5]-4,dig:0})});
+{const p=ll(45.5019,-73.5693),g=gy(p[0],p[1]);bo(p[0],p[1],100,100,10,0x8c9aa6);bo(p[0],p[1],54,30,188,0xa4b6c6);bo(p[0],p[1],30,54,188,0xa4b6c6);bo(p[0],p[1],8,8,12,0xffffff,PHI,{y:g+188,dig:0,glow:true,solid:false});ex(45.5019,-73.5693,95)}
+{const p=ll(45.4996,-73.5681),g=gy(p[0],p[1]);bo(p[0],p[1],40,58,28,0xa09680);mesh(new THREE.SphereGeometry(9,12,8,0,6.3,0,1.6),0x6f9a8a,p[0],g+28,p[1]);ex(45.4996,-73.5681,45)}
+{const p=ll(45.5043,-73.5705),g=gy(p[0],p[1]);bo(p[0],p[1],24,60,22,0x8e8a7c);const q=gridXZ(p[0],p[1],0,-22);pyramid(q[0],g+22,q[1],5,36,0x6f8a7a);ex(45.5043,-73.5705,40)}
+lmBox(45.4961,-73.5693,130,90,34,0x6d7279);ex(45.4961,-73.5693,80);
+{const p=ll(45.4961,-73.5714),g=bo(p[0],p[1],72,40,28,0x8a7a6a);const q=gridXZ(p[0],p[1],-20,0);bo(q[0],q[1],12,12,48,0x8a7a6a);ex(45.4961,-73.5714,50)}
+lmBox(45.5042,-73.5766,84,30,20,0x8a8c8e);ex(45.5042,-73.5766,50);
+// Old Montréal
+{const p=ll(45.5045,-73.5566),g=gy(p[0],p[1]);bo(p[0],p[1],40,72,28,0x8f8a7e);[-12,12].forEach(o=>{const q=gridXZ(p[0],p[1],o,34);bo(q[0],q[1],11,11,69,0x9b9585);pyramid(q[0],g+69,q[1],7,14,0x6f7a72)});ex(45.5045,-73.5566,70)}
+lmBox(45.5075,-73.5522,96,24,16,0xb0a898);ex(45.5075,-73.5522,50);
+{const p=ll(45.5088,-73.5539),g=bo(p[0],p[1],70,30,24,0x8a8a84);bo(p[0],p[1],64,26,8,0x4d6b5a,PHI,{y:g+24,dig:0});ex(45.5088,-73.5539,45)}
+{const p=ll(45.5097,-73.5447),g=bo(p[0],p[1],8,8,45,0xb0a898);pyramid(p[0],g+45,p[1],6,10,0x6f7a72)}
+{const p=ll(45.5025,-73.5545),g=bo(p[0],p[1],60,30,35,0xa59c8a);const q=gridXZ(p[0],p[1],20,0);bo(q[0],q[1],8,8,52,0xa59c8a);ex(45.5025,-73.5545,45)}
+lmBox(45.4958,-73.5505,160,50,45,0x9a9a95);ex(45.4958,-73.5505,100);
+{const p=ll(45.5027,-73.5478);for(let r=0;r<9;r++)for(let c=0;c<12-r;c++)if(hs(r,c,1)>.22){const q=gridXZ(p[0],p[1],(c-(12-r)/2)*12+r*3,r*2-4);bo(q[0],q[1],11,6,3.1,0xa9a39a,PHI,{y:gy(p[0],p[1])+r*3.2+1,dig:r*3.2+2})}ex(45.5027,-73.5478,90)}
+// Mount Royal
+{const p=ll(45.50639,-73.58889),g=gy(p[0],p[1]);bo(p[0],p[1],3,3,4,0x777777);bo(p[0],p[1],1.4,1.4,31.4,0xffffff,0,{y:g+1,dig:0,glow:true});bo(p[0],p[1],9,1.4,1.4,0xffffff,0,{y:g+24,dig:0,glow:true,solid:false})}
+{const p=ll(45.5043,-73.5876);bo(p[0],p[1],46,14,10,0x8e8778);bo(p[0],p[1]+18,60,24,.6,0xb9b3a4,PHI,{solid:false,dig:1});ex(45.5043,-73.5876,40)}
+// Olympic Park
+{const p=ll(45.5579,-73.5515),g=gy(p[0],p[1]),br=348*Math.PI/180,a=125,b=95,ry=Math.PI/2-br,cr=Math.cos(ry),sr=Math.sin(ry);
+ const m=mesh(new THREE.CylinderGeometry(1,1,1,40,1,true),0xdcdcdc,p[0],g+17,p[1]);m.scale.set(a,34,b);m.rotation.y=ry;m.material.side=THREE.DoubleSide;
+ const f=mesh(new THREE.CylinderGeometry(1,1,.4,40),0x4e8a4a,p[0],g+.3,p[1]);f.scale.set(a*.55,1,b*.55);f.rotation.y=ry;
+ for(let k=1;k<36;k++){const t=k/36*Math.PI*2,lx=Math.cos(t)*a,lz=Math.sin(t)*b,wx=lx*cr+lz*sr,wz=-lx*sr+lz*cr,tl=-Math.sin(t)*a,tz=Math.cos(t)*b,tx=tl*cr+tz*sr,tzw=-tl*sr+tz*cr;bo(p[0]+wx,p[1]+wz,24,5,34,0xdcdcdc,Math.atan2(-tzw,tx),{y:g,dig:3})}
+ const bx_=p[0]+Math.sin(br+Math.PI)*165,bz_=p[1]-Math.cos(br+Math.PI)*165,dx=p[0]-bx_,dz=p[1]-bz_,grp=new THREE.Group();grp.position.set(bx_,gy(bx_,bz_),bz_);grp.rotation.y=Math.atan2(dz,-dx);
+ const tm=new THREE.Mesh(new THREE.BoxGeometry(14,233,14).translate(0,116,0),new THREE.MeshLambertMaterial({color:0xe8e8e8}));tm.rotation.z=Math.PI/4;grp.add(tm);scene.add(grp);bo(bx_,bz_,26,26,30,0xdcdcdc,0);
+ ex(45.5579,-73.5515,230);lmBox(45.5610,-73.5497,90,60,22,0xcfd3d6)}
+// Saint Joseph's Oratory (99-step central stair is climbable)
+{const p=ll(45.4925,-73.6177),e=8,gx=(gy(p[0]+e,p[1])-gy(p[0]-e,p[1]))/(2*e),gz=(gy(p[0],p[1]+e)-gy(p[0],p[1]-e))/(2*e),gl_=Math.hypot(gx,gz)||1,dx=-gx/gl_,dz=-gz/gl_,bot=[p[0]+dx*105,p[1]+dz*105],yb=gy(bot[0],bot[1]),top=yb+39.6,rot=Math.atan2(-dz,dx);
+ for(let i=0;i<99;i++){const q=[bot[0]-dx*(i*1.05),bot[1]-dz*(i*1.05)];bo(q[0],q[1],1.05,14,(i+1)*.4,0xbdb8ac,rot,{y:yb,dig:0})}
+ bo(p[0],p[1],110,60,3,0xbdb8ac,rot,{y:top-3,dig:30});const b2=bo(p[0],p[1],90,40,36,0xcfcbc0,rot,{y:top,dig:0});mesh(new THREE.CylinderGeometry(15,17,18,16),0xcfcbc0,p[0],top+36+9,p[1]);mesh(new THREE.SphereGeometry(21,16,10,0,6.3,0,1.6),0x6f9a8a,p[0],top+54,p[1]);mesh(new THREE.CylinderGeometry(1,1,12,6),0xcfcbc0,p[0],top+75+6,p[1]);ex(45.4925,-73.6177,160);EXC.push({x:bot[0],z:bot[1],r:60})}
+// La Ronde coasters
+function coaster(la,lo,R,hm,c,sd){const p=ll(la,lo);for(let i=0;i<46;i++){const t=i/46*Math.PI*2,rr=R*(1+.35*Math.sin(t*3+sd)),x=p[0]+Math.cos(t)*rr,z=p[1]+Math.sin(t)*rr*.7,h=hm*(.25+.75*Math.max(0,Math.sin(t*2+sd))**1.3);LM.add(x,gy(x,z)-1,z,1.2,h+1,1.2,c,0,false)}}
+coaster(45.5278,-73.5363,110,53,0xc0392b,0);coaster(45.5250,-73.5333,90,40,0x8a6a3f,2);ex(45.5225,-73.5350,420);
+// Circuit Gilles Villeneuve + Casino
+{const p=ll(45.5065,-73.5225),ry=75*Math.PI/180-Math.PI/2,cr=Math.cos(ry),sr=Math.sin(ry);for(let i=0;i<72;i++){const t=i/72*Math.PI*2,lx=Math.cos(t)*1000,lz=Math.sin(t)*300,wx=p[0]+lx*cr-lz*sr,wz=p[1]+lx*sr+lz*cr;if(gy(wx,wz)>0)LM.add(wx,gy(wx,wz)-.4,wz,34,.8,12,0x3a3d42,-t,false)}lmBox(45.5083,-73.5240,90,60,22,0xb7a98f)}
+// Biosphere + ferris wheels
+const wheels=[];
+function makeWheel(la,lo,r,hub,ry,c1,c2,n){const p=ll(la,lo),g=gy(p[0],p[1]),grp=new THREE.Group();grp.position.set(p[0],g+hub,p[1]);grp.rotation.y=ry;scene.add(grp);
+ const rot=new THREE.Group();grp.add(rot);const mm=c=>new THREE.MeshLambertMaterial({color:c});
+ [-1.2,1.2].forEach(z=>{const t=new THREE.Mesh(new THREE.TorusGeometry(r,.35,6,64),mm(c1));t.position.z=z;rot.add(t)});
+ for(let i=0;i<12;i++){const s=new THREE.Mesh(new THREE.BoxGeometry(r*2,.2,.2),mm(0xdddddd));s.rotation.z=i*Math.PI/12;rot.add(s)}
+ const cab=[];for(let i=0;i<n;i++){const t=i/n*Math.PI*2,m=new THREE.Mesh(new THREE.BoxGeometry(2.4,2.6,2.4),mm(i%2?c2:0xffffff));m.position.set(Math.cos(t)*r,Math.sin(t)*r-1.2,0);m.userData.t=t;rot.add(m);cab.push(m)}
+ [-1,1].forEach(s=>{const leg=new THREE.Mesh(new THREE.BoxGeometry(.8,hub*1.05,.8),mm(0xcccccc));leg.position.set(s*hub*.28,-hub/2,s*0);leg.rotation.z=-s*.28;grp.add(leg)});
+ const hubM=new THREE.Mesh(new THREE.CylinderGeometry(1.4,1.4,3,10),mm(0x999999));hubM.rotation.x=Math.PI/2;grp.add(hubM);
+ wheels.push({rot,cab});LM.add(p[0],g-2,p[1],hub*.7,6,8,0xcccccc,ry,true)}
+makeWheel(45.5085,-73.5486,28,33,PHI,0xf4f4f4,0x2a9d8f,42);ex(45.5085,-73.5486,45);
+makeWheel(45.5232,-73.5372,21,24,PHI-.5,0xe9c46a,0xe76f51,28);
+{const p=ll(45.5143,-73.5288),g=gy(p[0],p[1]);const s=new THREE.Mesh(new THREE.IcosahedronGeometry(38,2),new THREE.MeshBasicMaterial({color:0xaec6d8,wireframe:true}));s.position.set(p[0],g+24,p[1]);scene.add(s);const s2=new THREE.Mesh(new THREE.SphereGeometry(37.5,16,12),new THREE.MeshBasicMaterial({color:0xcfe3f2,transparent:true,opacity:.18}));s2.position.copy(s.position);scene.add(s2);LM.add(p[0],g-2,p[1],40,6,40,0x9aa3aa,0,true);ex(45.5143,-73.5288,60)}
+// ===== bridges: walkable decks along oriented rectangles =====
+const DECKS=[];
+function bridge(a,b,hw,hm,o={}){const A=ll(a[0],a[1]),B=ll(b[0],b[1]),L=Math.hypot(B[0]-A[0],B[1]-A[1]),ux=(B[0]-A[0])/L,uz=(B[1]-A[1])/L,h0=Math.max(1.5,gy(A[0],A[1])+.2),h1=Math.max(1.5,gy(B[0],B[1])+.2);
+ const d={x0:A[0],z0:A[1],ux,uz,vx:-uz,vz:ux,L,hw,h0,h1,hm};DECKS.push(d);const rot=Math.atan2(-uz,ux),H=f=>h0*(1-f)+h1*f+4*(hm-(h0+h1)/2)*f*(1-f);
+ const seg=24,n=Math.ceil(L/seg);for(let i=0;i<n;i++){const s=(i+.5)*seg,f=Math.min(1,s/L),x=A[0]+ux*s,z=A[1]+uz*s,h=H(f);LM.add(x,h-1.2,z,seg+.5,1.2,hw*2,0x5d636a,rot,false);
+  [-1,1].forEach(sd=>{const cx=x-uz*sd*(hw-.3),cz=z+ux*sd*(hw-.3);LM.add(cx,h,cz,seg+.5,1.1,.35,0xaaaaaa,rot,false);if(o.truss){const th=3+o.truss*Math.pow(Math.sin(Math.PI*f),1.6);LM.add(cx,h+th,cz,seg+.5,.7,.7,0x7a8793,rot,false);LM.add(cx,h,cz,.6,th,.6,0x7a8793,rot,false)}});
+  if(i%4===0&&h-gy(x,z)>4)LM.add(x,Math.min(gy(x,z),-1)-2,z,3.5,h-Math.min(gy(x,z),-1)+1,hw*1.4,0x8d9096,rot,true)}
+ return d}
+bridge([45.5215,-73.5440],[45.5200,-73.5170],12,40,{truss:26});          // Jacques Cartier
+bridge([45.4976,-73.5452],[45.4858,-73.5135],9,24,{truss:12});            // Victoria
+bridge([45.4698,-73.5440],[45.4680,-73.4990],22,36,{truss:0});            // Samuel-De Champlain
+bridge([45.5020,-73.5435],[45.5090,-73.5338],7,15);                       // de la Concorde
+bridge([45.5090,-73.5290],[45.5075,-73.5240],6,11);                       // des Îles
+STATIC.push(...LM.s);LM.build();
+function deckH(d,x,z){const dx=x-d.x0,dz=z-d.z0,s=dx*d.ux+dz*d.uz;if(s<0||s>d.L)return null;const t=dx*d.vx+dz*d.vz;if(t>d.hw||t<-d.hw)return null;const f=s/d.L;return d.h0*(1-f)+d.h1*f+4*(d.hm-(d.h0+d.h1)/2)*f*(1-f)}
+const surf=(x,z,py)=>{let g=gy(x,z);for(const d of DECKS){const h=deckH(d,x,z);if(h!==null&&h>g&&h<=py+.9)g=h}return g};
+// ===== city blocks, streamed in chunks =====
+const A_=140,B_=86,CH=300,CRAD=5;
+const DT=ll(45.5030,-73.5740),OLDC=ll(45.5050,-73.5545),PLC=ll(45.5235,-73.5800);
+const PAL={dt:[0x7d8fa0,0x9aa9b5,0x6b7a88,0xb8c0c6,0x8a96a0],old:[0x8e8a80,0x9c9484,0x7a6f63,0xa39b8c],tri:[0x9b5a3c,0xa66a45,0x7d4a33,0xb58a5b,0x8c6a55,0xa8794f],res:[0xb9a98a,0xa39a8c,0x8c7f72,0xc7b99a,0xa88c70],ind:[0x8a8d90,0x6f7479,0x9a9a8f]};
+function genChunk(b,cx,cz){
+ const x0=cx*CH,z0=cz*CH,cs=[[x0,z0],[x0+CH,z0],[x0,z0+CH],[x0+CH,z0+CH]].map(p=>[p[0]*CP-p[1]*SP,p[0]*SP+p[1]*CP]),umin=Math.min(...cs.map(c=>c[0])),umax=Math.max(...cs.map(c=>c[0])),vmin=Math.min(...cs.map(c=>c[1])),vmax=Math.max(...cs.map(c=>c[1]));
+ for(let i=Math.floor(umin/A_);i<=Math.floor(umax/A_);i++)for(let j=Math.floor(vmin/B_);j<=Math.floor(vmax/B_);j++){
+  const u=(i+.5)*A_,v=(j+.5)*B_,x=u*CP+v*SP,z=-u*SP+v*CP;if(x<x0||x>=x0+CH||z<z0||z>=z0+CH)continue;
+  if(x<BX0+200||x>BX1-200||z<BZ0+200||z>BZ1-200)continue;
+  const hts=[[0,0],[1,1],[1,-1],[-1,1],[-1,-1]].map(o=>{const q=gridXZ(x,z,o[0]*A_*.4,o[1]*B_*.4);return gy(q[0],q[1])});const mn=Math.min(...hts),mx=Math.max(...hts);
+  if(mn<.6||mx-mn>13||mx>150||isParkXZ(x,z))continue;
+  if(EXC.some(e=>Math.hypot(x-e.x,z-e.z)<e.r+60))continue;
+  const dd=Math.hypot(x-DT[0],z-DT[1]),dold=Math.hypot(x-OLDC[0],z-OLDC[1]),dpl=Math.hypot(x-PLC[0],z-PLC[1]),ind=(x>2300&&z<-2500)&&(gy(x,z)<14);
+  let zn='res';if(dold<430)zn='old';else if(dd<760)zn='dt';else if(ind)zn='ind';else if(dd<1700||dpl<1900)zn='tri';
+  const pal=PAL[zn],iw=A_-16,id=B_-16,n=zn==='dt'?2:zn==='old'?3:zn==='ind'?1:zn==='tri'?5:6;
+  b.add(x,mn-.4,z,A_-8,.5,B_-8,0xa5a29a,PHI,false);
+  for(let k=0;k<n;k++){const r1=hs(i,j,k),r2=hs(i,j,k+9);if(zn==='res'&&r1<.18)continue;const lw=iw/n,ou=-iw/2+lw*(k+.5),q=gridXZ(x,z,ou,0);let h,w=lw-(zn==='res'?9:zn==='tri'?1.2:2),d=id*(zn==='res'?.5:zn==='tri'?.82:.94),c=pal[Math.floor(r2*pal.length)];
+   if(zn==='dt'){h=r1<.06?95+r2*55:22+r1*r1*70}else if(zn==='old'){h=14+r1*9}else if(zn==='tri'){h=10.5+(r1>.8?3.5:0)}else if(zn==='ind'){h=9+r1*8;w=iw*.9}else{h=r1>.93?30+r2*14:6.5+r2*3.5}
+   b.add(q[0],mn-3,q[1],w,h+3,d,c,PHI,true);
+   if(zn==='dt'||zn==='old'||zn==='tri'){b.add(q[0],mn,q[1],w+.3,3.2,d+.3,0x4a4f55,PHI,false);b.add(q[0],mn+h,q[1],w+.5,.7,d+.5,0x5e5750,PHI,false)}
+   if(zn==='tri'){const f=gridXZ(q[0],q[1],-w*.28,d*.5+.9);b.add(f[0],mn,f[1],1,h*.55,1.6,0x2f2f34,PHI,false)}
+   if(zn==='dt'&&h>60){const t=gridXZ(q[0],q[1],0,0);b.add(t[0],mn+h,t[1],w*.4,d*.4,6,0x666d73,PHI,false)}}}}
+const chunks=new Map();let near=[],plats=[],lcx=1e9,lcz=1e9,queue=[];
+function loadChunk(cx,cz){const k=cx+','+cz;if(chunks.has(k))return;const b=new Batch();genChunk(b,cx,cz);chunks.set(k,{ms:b.build(),s:b.s,cx,cz})}
+function updChunks(){const cx=Math.floor(P.x/CH),cz=Math.floor(P.z/CH);if(cx===lcx&&cz===lcz)return;lcx=cx;lcz=cz;queue=[];
+ for(let a=-CRAD;a<=CRAD;a++)for(let c=-CRAD;c<=CRAD;c++)if(a*a+c*c<=CRAD*CRAD+1&&!chunks.has((cx+a)+','+(cz+c)))queue.push([cx+a,cz+c,a*a+c*c]);queue.sort((p,q)=>p[2]-q[2]);
+ for(const [k,c] of chunks)if(Math.abs(c.cx-cx)>CRAD+1||Math.abs(c.cz-cz)>CRAD+1){c.ms.forEach(m=>{scene.remove(m);m.geometry.dispose()});chunks.delete(k)}}
+function rebuildNear(){near=plats.slice();for(const s of STATIC)if(Math.abs(s.x-P.x)<700&&Math.abs(s.z-P.z)<700)near.push(s);for(const c of chunks.values())if(Math.abs(c.cx-lcx)<=2&&Math.abs(c.cz-lcz)<=2)for(const s of c.s)near.push(s)}
+// ===== player =====
+const P={x:0,y:0,z:70,vy:0,ground:false},mod={};let yaw=Math.PI,pitch=.35,playing=false,jumpHeld=false,downHeld=false,jx=0,jy=0;
+const hitAt=(x,y,z)=>{for(const s of near){if(y+1.8<=s.y0||y>=s.y1)continue;const dx=x-s.x,dz=z-s.z,lx=dx*s.cs-dz*s.sn,lz=dx*s.sn+dz*s.cs;if(Math.abs(lx)<s.hw+.35&&Math.abs(lz)<s.hd+.35)return s}return null};
+function move(axis,d){const n={x:P.x,y:P.y,z:P.z};n[axis]+=d;if(mod.noclip){P[axis]=n[axis];return}
+ const s=hitAt(n.x,n.y,n.z);
+ if(axis==='y'){if(s){if(d<0){P.y=s.y1;P.ground=true}else P.y=s.y0-1.81;P.vy=0;return}const g=surf(n.x,n.z,P.y);if(d<=0&&n.y<=g){P.y=g;P.ground=true;P.vy=0;return}P.y=n.y;return}
+ if(s){if(P.ground&&s.y1-P.y<.85&&!hitAt(n.x,s.y1,n.z)){P[axis]=n[axis];P.y=s.y1}return}
+ if(P.ground){const g=surf(n.x,n.z,P.y);if(g-P.y>.85)return;if(g>=P.y||P.y-g<.7)P.y=g}
+ P[axis]=n[axis]}
+function respawn(){P.x=0;P.z=70;P.y=gy(0,70)+1;P.vy=0}
+function tpLL(la,lo,dy=0){const p=ll(la,lo);P.x=p[0];P.z=p[1];P.y=surf(p[0],p[1],999)+1+dy;P.vy=0;lcx=1e9;updChunks();for(const c of queue.splice(0,12))loadChunk(c[0],c[1]);rebuildNear()}
+function place(){const x=P.x,z=P.z,y=P.y-.35,m=new THREE.Mesh(new THREE.BoxGeometry(2.4,.3,2.4),new THREE.MeshLambertMaterial({color:0xffc94a}));m.position.set(x,y+.15,z);scene.add(m);const s={x,z,hw:1.2,hd:1.2,cs:1,sn:0,y0:y,y1:y+.3,m};plats.push(s);near.push(s);P.vy=Math.max(P.vy,0);if(plats.length>30){const o=plats.shift();scene.remove(o.m);near.splice(near.indexOf(o),1)}}
+// ===== avatar (a regular person) =====
+const av=new THREE.Group();scene.add(av);const jacket=new THREE.MeshLambertMaterial({color:0xd24a3a});
+const part=(w,h,d,c,x,y,z,p=av)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),c.isMaterial?c:new THREE.MeshLambertMaterial({color:c}));m.position.set(x,y,z);p.add(m);return m};
+part(.7,.75,.4,jacket,0,1.05,0);part(.5,.5,.5,0xe0ac82,0,1.7,0);part(.54,.2,.54,0x2b2118,0,1.98,0);
+const limb=(x,y,c)=>{const g=new THREE.Group();g.position.set(x,y,0);av.add(g);part(.26,.7,.3,c,0,-.33,0,g);return g};
+const legs=[limb(-.2,.7,0x31456b),limb(.2,.7,0x31456b)],arms=[limb(-.5,1.38,jacket),limb(.5,1.38,jacket)];
+['#d24a3a','#2f6fb5','#3f8a55','#e0a826','#8a5aa8'].forEach((c,i)=>{const b=document.createElement('button');b.style.background=c;b.ariaLabel='Jacket '+(i+1);b.onclick=()=>{jacket.color.set(c);[...$('sw').children].forEach(e=>e.classList.toggle('on',e===b))};$('sw').append(b);if(!i)b.classList.add('on')});
+// ===== UI =====
+function item(label,fn,box=$('menu')){const b=document.createElement('button');b.textContent=label;b.onclick=()=>fn(b);box.append(b);return b}
+const toggles={fly:'Fly [F]',noclip:'Noclip [N]',platforms:'Platform mod [B]',speed:'Fast run [K]',hyper:'Hyper speed [J]',high:'High jump [H]',moon:'Low gravity [G]'},tb={};
+for(const k in toggles)tb[k]=item(toggles[k]+': off',b=>{mod[k]=!mod[k];b.classList.toggle('on',mod[k]);b.textContent=toggles[k]+(mod[k]?': on':': off');$('plat').hidden=!mod.platforms;$('down').hidden=!(mod.fly||mod.noclip);P.vy=0});
+item('Back to Place Ville Marie [R]',respawn);
+const LMK=[['Place Ville Marie',45.5019,-73.5693],['Notre-Dame Basilica',45.5045,-73.5566],['La Grande Roue de Montréal (Old Port)',45.5085,-73.5486],['Old Port Clock Tower',45.5097,-73.5447],['Place Jacques-Cartier',45.5078,-73.5531],['Habitat 67',45.5027,-73.5478],['Mount Royal summit and cross',45.50639,-73.58889,6],['Kondiaronk belvedere and chalet',45.5043,-73.5876],['McGill University',45.5048,-73.5772],['Bell Centre',45.4961,-73.5693],['Olympic Stadium',45.5579,-73.5515],['Botanical Garden',45.5594,-73.5624],['Parc La Fontaine',45.5262,-73.5686],['La Ronde',45.5225,-73.5350],['La Ronde Ferris wheel',45.5232,-73.5372],['Biosphere',45.5143,-73.5288],['Jacques Cartier Bridge (middle)',45.5207,-73.5305,3],['Victoria Bridge (middle)',45.4917,-73.5294,3],['Champlain Bridge (middle)',45.4690,-73.5215,3],['Saint Joseph\u2019s Oratory',45.4925,-73.6177,4],['Westmount Summit',45.49195,-73.60694],['Parc Jarry',45.5345,-73.6265],['Jean-Talon Market',45.5363,-73.6145],['Circuit Gilles-Villeneuve',45.5000,-73.5225],['Lachine Canal at Atwater',45.4797,-73.5830]];
+$('menu').append(Object.assign(document.createElement('h3'),{textContent:'Fast travel'}));LMK.forEach(l=>item(l[0],()=>{tpLL(l[1],l[2],l[3]||0);$('menu').style.display='none'}));
+const menu=()=>$('menu').style.display=$('menu').style.display==='flex'?'none':'flex';$('open').onclick=menu;$('play').onclick=()=>{$('start').style.display='none';playing=true};
+function hold(el,on,off){el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);on(e)});['pointerup','pointercancel','lostpointercapture'].forEach(t=>el.addEventListener(t,off))}
+hold($('jump'),()=>jumpHeld=true,()=>jumpHeld=false);hold($('down'),()=>downHeld=true,()=>downHeld=false);hold($('plat'),place,()=>{});
+let sid=null;function stick(e){const r=$('stick').getBoundingClientRect(),x=(e.clientX-r.left-65)/45,y=(e.clientY-r.top-65)/45,l=Math.max(1,Math.hypot(x,y));jx=x/l;jy=y/l;$('knob').style.transform=`translate(${jx*40}px,${jy*40}px)`}
+hold($('stick'),e=>{sid=e.pointerId;stick(e)},()=>{sid=null;jx=jy=0;$('knob').style.transform=''});$('stick').addEventListener('pointermove',e=>{if(e.pointerId===sid)stick(e)});
+let look=null;hold(R.domElement,e=>look={id:e.pointerId,x:e.clientX,y:e.clientY},()=>look=null);
+R.domElement.addEventListener('pointermove',e=>{if(!look||look.id!==e.pointerId)return;yaw-=(e.clientX-look.x)*.006;pitch=Math.max(-.3,Math.min(1.3,pitch+(e.clientY-look.y)*.005));look.x=e.clientX;look.y=e.clientY});
+const keys={},km={KeyF:'fly',KeyN:'noclip',KeyB:'platforms',KeyK:'speed',KeyJ:'hyper',KeyH:'high',KeyG:'moon'};
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space')e.preventDefault();if(e.repeat)return;if(e.code==='KeyM')menu();if(!playing)return;if(e.code==='KeyP'&&mod.platforms)place();if(e.code==='KeyR')respawn();if(km[e.code])tb[km[e.code]].click()});
+addEventListener('keyup',e=>keys[e.code]=false);addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
+// ===== map, neighbourhood and landmark HUD =====
+const HOODS=[['Downtown',45.5030,-73.5740],['Old Montréal',45.5050,-73.5545],['Quartier des spectacles',45.5085,-73.5670],['Chinatown',45.5073,-73.5608],['Griffintown',45.4935,-73.5610],['Pointe-Saint-Charles',45.4800,-73.5650],['Saint-Henri',45.4775,-73.5880],['Verdun',45.4580,-73.5700],['Westmount',45.4880,-73.5990],['Notre-Dame-de-Grâce',45.4710,-73.6140],['Côte-des-Neiges',45.4960,-73.6280],['Outremont',45.5170,-73.6050],['Mile End',45.5230,-73.5990],['Plateau Mont-Royal',45.5230,-73.5800],['Quartier Latin',45.5155,-73.5600],['The Village',45.5180,-73.5530],['Hochelaga-Maisonneuve',45.5400,-73.5400],['Rosemont–La Petite-Patrie',45.5450,-73.5750],['Villeray',45.5450,-73.6200],['Little Italy',45.5330,-73.6160],['Parc-Extension',45.5300,-73.6300],['Île Sainte-Hélène',45.5135,-73.5315],['Île Notre-Dame',45.5065,-73.5225],['Cité du Havre',45.5003,-73.5455],['Île des Sœurs',45.4600,-73.5560],['Longueuil',45.5330,-73.5180],['Saint-Lambert',45.4990,-73.5050],['Brossard',45.4600,-73.4990],['Mount Royal Park',45.5065,-73.5900],['Lachine Canal',45.4850,-73.5780]].map(h=>({n:h[0],p:ll(h[1],h[2])}));
+const LPT=LMK.map(l=>({n:l[0],p:ll(l[1],l[2])}));
+const mapC=document.createElement('canvas');mapC.width=NX;mapC.height=NZ;(function(){const c=mapC.getContext('2d'),im=c.createImageData(NX,NZ);for(let k=0;k<NX*NZ;k++){const x=BX0+(k%NX)*CS,z=BZ0+Math.floor(k/NX)*CS,h=HF[k];let r,g,b;if(WM[k]){r=47;g=105;b=170}else if(isParkXZ(x,z)){r=64+h*.2;g=125+h*.2;b=60}else{const t=Math.min(1,h/60);r=150+t*30;g=150+t*20;b=145}im.data.set([r,g,b,255],k*4)}c.putImageData(im,0,0)})();
+const mm=$('mini').getContext('2d');let mfull=false;$('mini').onclick=()=>mfull=!mfull;mm.imageSmoothingEnabled=false;
+function drawMini(){const px=(P.x-BX0)/CS,pz=(P.z-BZ0)/CS,S=150;if(mfull)mm.drawImage(mapC,0,0,NX,NZ,0,0,S,S);else mm.drawImage(mapC,px-30,pz-30,60,60,0,0,S,S);
+ const sc=mfull?[S/NX,S/NZ]:[S/60,S/60],ox=mfull?0:px-30,oz=mfull?0:pz-30;mm.fillStyle='#e63946';LPT.forEach(l=>{const X=((l.p[0]-BX0)/CS-ox)*sc[0],Z=((l.p[1]-BZ0)/CS-oz)*sc[1];if(X>0&&Z>0&&X<S&&Z<S)mm.fillRect(X-1.5,Z-1.5,3,3)});
+ const X=(px-ox)*sc[0],Z=(pz-oz)*sc[1];mm.save();mm.translate(X,Z);mm.rotate(Math.PI-yaw);mm.fillStyle='#fff';mm.strokeStyle='#000';mm.beginPath();mm.moveTo(0,-7);mm.lineTo(5,6);mm.lineTo(-5,6);mm.closePath();mm.fill();mm.stroke();mm.restore()}
+const CARD=['N','NE','E','SE','S','SW','W','NW'];
+function updHud(){const [la,lo]=unll(P.x,P.z);let hn=HOODS[0],hd=1e9;for(const h of HOODS){const d=Math.hypot(P.x-h.p[0],P.z-h.p[1]);if(d<hd){hd=d;hn=h}}let lm=LPT[0],ld=1e9;for(const l of LPT){const d=Math.hypot(P.x-l.p[0],P.z-l.p[1]);if(d<ld){ld=d;lm=l}}
+ const br=(Math.atan2(-Math.sin(yaw),Math.cos(yaw))*180/Math.PI+360)%360,wet=gy(P.x,P.z)<-.2&&P.y<.2;
+ $('score').innerHTML=`<b>${wet?'St. Lawrence River':hn.n}</b><br>${la.toFixed(4)}\u00b0 N, ${Math.abs(lo).toFixed(4)}\u00b0 W \u00b7 ${CARD[Math.round(br/45)%8]} ${br.toFixed(0)}\u00b0<br>Elev ${(P.y+6).toFixed(0)} m \u00b7 ${ld<2500?lm.n+' ('+(ld>=1000?(ld/1000).toFixed(1)+' km':ld.toFixed(0)+' m')+')':''}`}
+// ===== main loop =====
+let last=0,walk=0,hudT=0,nearT=0;
+function frame(t){requestAnimationFrame(frame);const dt=Math.min((t-last)/1000,.05);last=t;
+ if(playing){const wet=P.ground&&P.y<.3&&gy(P.x,P.z)<-.2;let f=-jy+(keys.KeyW?1:0)-(keys.KeyS?1:0),r=jx+(keys.KeyD?1:0)-(keys.KeyA?1:0);const l=Math.max(1,Math.hypot(f,r));f/=l;r/=l;
+  const sp=(mod.hyper?110:mod.speed?20:8)*(wet?.55:1)*dt,dx=(-Math.sin(yaw)*f+Math.cos(yaw)*r)*sp,dz=(-Math.cos(yaw)*f-Math.sin(yaw)*r)*sp;
+  const jump=jumpHeld||keys.Space,down=downHeld||keys.ShiftLeft;
+  if(mod.fly||mod.noclip)P.vy=((jump?1:0)-(down?1:0))*(mod.hyper?60:12);else{if(jump&&P.ground)P.vy=mod.high?19:11;P.vy-=(mod.moon?9:28)*dt}
+  P.ground=false;move('y',P.vy*dt);const steps=Math.ceil(Math.hypot(dx,dz)/.5)||1;for(let i=0;i<steps;i++){move('x',dx/steps);move('z',dz/steps)}
+  P.x=Math.max(BX0+60,Math.min(BX1-60,P.x));P.z=Math.max(BZ0+60,Math.min(BZ1-60,P.z));if(P.y<-30)respawn();
+  if(dx||dz){av.rotation.y=Math.atan2(dx,dz);walk+=dt*(mod.hyper?20:mod.speed?16:11)}const sw=(dx||dz)?Math.sin(walk)*.8:0;legs[0].rotation.x=sw;legs[1].rotation.x=-sw;arms[0].rotation.x=-sw;arms[1].rotation.x=sw}
+ for(let k=0;k<2&&queue.length;k++){const c=queue.shift();loadChunk(c[0],c[1])}if(playing||queue.length){updChunks();nearT-=dt;if(nearT<=0){rebuildNear();nearT=.4}}
+ wheels.forEach(w=>{w.rot.rotation.z=t/60000*Math.PI*2;w.cab.forEach(c=>{c.rotation.z=-w.rot.rotation.z})});
+ av.position.set(P.x,P.y,P.z);
+ const dir=[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];let d=1;
+ for(;d<8;d+=.4){const x=P.x+dir[0]*d,y=P.y+1.6+dir[1]*d,z=P.z+dir[2]*d;if(y<surf(x,z,y)+.3&&!mod.noclip)break;if(!mod.noclip&&hitAt(x,y-.9,z))break}d=Math.max(1.2,d-.4);
+ cam.position.set(P.x+dir[0]*d,P.y+1.6+dir[1]*d,P.z+dir[2]*d);cam.lookAt(P.x,P.y+1.5,P.z);
+ hudT-=dt;if(hudT<=0){hudT=.25;updHud();drawMini()}R.render(scene,cam)}
+respawn();updChunks();for(const c of queue.splice(0,30))loadChunk(c[0],c[1]);rebuildNear();requestAnimationFrame(frame);
+
+</script></body></html>
